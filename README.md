@@ -5,7 +5,7 @@
 ## Takeaways
 
 * Both models beat the naive benchmarks by about 35 % in RMSE. The neural net beats ridge, but only by a small margin.
-* Both have a **positive bias** (they under-predict): 2026-H1 traded above the 2023 to 2025 level. This **non-stationarity** is the main source of error, more than model choice.
+* Both models underpredict: 2026-H1 traded above the 2023 to 2025 level. This non-stationarity is probably the main source of error, more than model choice.
 * Neither model gets the price spikes right (see the scatter plots).
 
 ![Ridge dashboard](plots/ridge_regression_dashboard.png)
