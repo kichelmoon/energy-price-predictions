@@ -1,199 +1,78 @@
-using Pkg
-Pkg.add(["DataFrames", "CSV", "LinearAlgebra", "Statistics", "Plots"])
+# Day-ahead price forecasting: naive benchmarks, ridge regression and a neural net.
+# Run from the repo root:
+#   julia --project=. -e 'using Pkg; Pkg.instantiate()'   # once
+#   julia --project=. energy_price_predictions.jl
 
-using CSV
-using DataFrames
-using LinearAlgebra
-using Dates
-using Statistics
-using Plots
-using Random
+include("src/data.jl")
+include("src/models.jl")
+include("src/metrics.jl")
+include("src/plots.jl")
 
-include("plots.jl")
+set_theme!()
+mkpath(joinpath(@__DIR__, "plots"))
 
-# RELU activation function for deep learning
-relu(z) = max.(0, z)
-d_relu(z) = Float32.(z .> 0)
+# Data
+df = load_hourly()
+add_price_lags!(df; lags = (24, 168))
 
-df = CSV.read("data/entsoe_hourly_data_de_lu.csv", DataFrame)
-rename!(df, 1 => :timestamp)
-# Easier format to work with in plotting
-clean_time_strings = first.(string.(df.timestamp), 19)
-parsed_timestamps = DateTime.(clean_time_strings, dateformat"yyyy-mm-dd HH:MM:SS")
-df.timestamp = parsed_timestamps
-
-label_col = :energy_prices
-feature_cols = filter(col -> col != label_col && col != :timestamp, propertynames(df))
-
-y_raw = Vector{Float64}(df[!, label_col])
+feature_cols = filter(c -> c ∉ (LABEL_COL, :timestamp), propertynames(df))
+y_raw = Float64.(df[!, LABEL_COL])
 X_raw = Matrix{Float64}(df[!, feature_cols])
 
-# --- Train / Validation / Test Split (95% / 2.5% / 2.5%)
-n_samples = length(y_raw)
-train_end = Int(floor(0.95 * n_samples))
-val_end   = Int(floor(0.975 * n_samples))
+tr, va, te = split_indices(df.timestamp)
+println("Train: $(df.timestamp[tr[1]]) – $(df.timestamp[tr[end]])  ($(length(tr)) h)")
+println("Val:   $(df.timestamp[va[1]]) – $(df.timestamp[va[end]])  ($(length(va)) h)")
+println("Test:  $(df.timestamp[te[1]]) – $(df.timestamp[te[end]])  ($(length(te)) h)")
 
-train_idx = 1:train_end
-val_idx   = (train_end + 1):val_end
-test_idx  = (val_end + 1):n_samples
+xs = Scaler(X_raw[tr, :]);  ys = TargetScaler(y_raw[tr])
+X_tr, X_va, X_te = (standardize(xs, X_raw[i, :]) for i in (tr, va, te))
+y_tr, y_va       = standardize(ys, y_raw[tr]), standardize(ys, y_raw[va])
+y_te             = y_raw[te]
+ts_te            = df.timestamp[te]
 
-X_train_raw, y_train_raw = X_raw[train_idx, :], y_raw[train_idx]
-X_val_raw, y_val_raw     = X_raw[val_idx, :], y_raw[val_idx]
-X_test_raw, y_test_raw   = X_raw[test_idx, :], y_raw[test_idx]
+# Benchmarks
+naive_24  = Float64.(df.price_lag_24h[te])    # same hour, previous day
+naive_168 = Float64.(df.price_lag_168h[te])   # same hour, previous week
 
-X_mean = mean(X_train_raw, dims=1)
-X_std  = std(X_train_raw, dims=1)
-X_std[X_std .== 0] .= 1.0
+# Ridge regression
+λ_star = select_lambda(X_tr, y_tr, X_va, y_va)
+β = fit_ridge(vcat(X_tr, X_va), vcat(y_tr, y_va), λ_star)  # refit on train and val
+ŷ_ridge = destandardize(ys, predict_ridge(β, X_te))
 
-y_mean = mean(y_train_raw)
-y_std  = std(y_train_raw)
-y_std == 0 && (y_std = 1.0)
-
-X_train = (X_train_raw .- X_mean) ./ X_std
-y_train = (y_train_raw .- y_mean) ./ y_std
-
-X_val = (X_val_raw .- X_mean) ./ X_std
-y_val = (y_val_raw .- y_mean) ./ y_std
-
-X_test = (X_test_raw .- X_mean) ./ X_std
-y_test = (y_test_raw .- y_mean) ./ y_std
-
-
-# --- 4. Ridge Regression ---
-function fit_ridge(X, y, lambda)
-    n_features = size(X, 2)
-    I_reg = Matrix{Float64}(I, n_features, n_features)
-    I_reg[1, 1] = 0.0 # Ignore intercept
-    
-    beta = (X' * X + lambda * I_reg) \ (X' * y)
-    return beta
+println("\nRidge: λ* = $(round(λ_star, sigdigits = 3)) (chosen on validation set)")
+println("Largest standardised coefficients:")
+for i in sortperm(abs.(β[2:end]), rev = true)[1:8]
+    println("  $(rpad(string(feature_cols[i]), 26)) $(round(β[i+1], digits = 3))")
 end
 
-function ridge_regression(X_tr, y_tr, X_te, y_te, y_te_raw, lambda, feature_names)
-    beta = fit_ridge(X_tr, y_tr, lambda)
-    y_pred_norm = X_te * beta
-    y_pred = (y_pred_norm .* y_std) .+ y_mean
+# Neural network
+println("\nTraining neural network …")
+mlp, train_hist, val_hist, best_epoch = train_mlp(X_tr, y_tr, X_va, y_va;
+                                                  hidden = 16, epochs = 40, lr = 0.001, seed = 42)
+ŷ_nn = destandardize(ys, forward(mlp, X_te))
 
-    residuals = y_te_raw .- y_pred
-    rmse = sqrt(mean(residuals .^ 2))
-    mae = mean(abs.(residuals))
-    r2 = 1.0 - (sum(residuals .^ 2) / sum((y_te_raw .- mean(y_te_raw)) .^ 2))
+# Evaluation
+results = ["Naive: same hour yesterday"  => metrics(y_te, naive_24),
+           "Naive: same hour last week"  => metrics(y_te, naive_168),
+           "Ridge regression"            => metrics(y_te, ŷ_ridge),
+           "Neural network (1×16 ReLU)"  => metrics(y_te, ŷ_nn)]
+print_metrics_table(results)
 
-    println("\n--- Ridge Regression (Test Set), λ = $lambda ---")
-    println("RMSE: ", round(rmse, digits=4))
-    println("MAE:  ", round(mae, digits=4))
-    println("R²:   ", round(r2, digits=4))
+# Dashboards
+ridge_dash = dashboard(
+    plot_predictions(ts_te, y_te, ŷ_ridge, naive_24, "Ridge"),
+    plot_scatter(y_te, ŷ_ridge),
+    plot_residual_histogram(y_te .- ŷ_ridge),
+    plot_top_features(feature_cols, β);
+    title = "Ridge regression  (λ* = $(round(λ_star, sigdigits = 3)), test: 2026-H1)")
+savefig(ridge_dash, joinpath(@__DIR__, "plots", "ridge_regression_dashboard.png"))
 
-    println("\n--- Top 10 coefficients with intercept ---")
-    coef_names = vcat([:Intercept], feature_names)
-    for (name, coef) in zip(coef_names[1:min(10, end)], beta[1:min(10, end)])
-        println("$(rpad(name, 25)): $(round(coef, digits=4))")
-    end
+nn_dash = dashboard(
+    plot_predictions(ts_te, y_te, ŷ_nn, naive_24, "Neural net"),
+    plot_scatter(y_te, ŷ_nn),
+    plot_residual_histogram(y_te .- ŷ_nn),
+    plot_loss_curves(train_hist, val_hist, best_epoch);
+    title = "Neural network  (16 ReLU units, SGD, early stopping; test: 2026-H1)")
+savefig(nn_dash, joinpath(@__DIR__, "plots", "neural_network_dashboard.png"))
 
-    default(fontfamily="Arial", label="", titlefontsize=10, guidefontsize=9, tickfontsize=8)
-    sub_df = df[test_idx, :]
-    p1 = plot_predictions(sub_df, y_te_raw, y_pred, "Ridge Regression (Test)")
-    p2 = plot_scatter(y_te_raw, y_pred)
-    p3 = plot_residual_histogram(residuals)
-    p4 = plot_top_features(feature_names, beta)    
-
-    dashboard = plot(
-        p1, p2, p3, p4,
-        layout = (2, 2),
-        size = (1200, 800),
-        margin = 5Plots.mm,
-        plot_title = "Dashboard for Ridge Regression with λ=$(round(lambda, digits=2))",
-        plot_titlefontsize = 16
-    )
-    savefig(dashboard, "plots/ridge_regression_plots_lambda_$(Int(round(lambda))).png")
-    print("\n Saved Ridge Regression dashboard!")
-    
-    return y_pred, beta
-end
-
-ridge_prediction, ridge_beta = ridge_regression(X_train, y_train, X_test, y_test, y_test_raw, 5.0, feature_cols)
-
-# --- Deep Learning
-n_train_samples, n_features = size(X_train)
-hidden_dim = 16
-
-W1 = randn(Float32, n_features, hidden_dim) .* sqrt(2 / n_features)
-b1 = zeros(Float32, 1, hidden_dim)
-W2 = randn(Float32, hidden_dim, 1) .* sqrt(1 / hidden_dim)
-b2 = zeros(Float32, 1, 1)
-
-epochs = 100
-learning_rate = 0.01
-loss_history = Float64[]
-
-for epoch in 1:epochs
-    total_loss = 0.0
-    indices = randperm(n_train_samples)
-    
-    for i in indices
-        x_i = X_train[i:i, :]
-        y_i = y_train[i:i, :]
-        
-        z1 = x_i * W1 .+ b1
-        a1 = relu(z1)
-        z2 = a1 * W2 .+ b2
-        y_pred = z2
-        
-        loss = 0.5 * (y_pred[1] - y_i[1])^2
-        total_loss += loss
-        
-        dL_dz2 = y_pred .- y_i
-        
-        dW2 = a1' * dL_dz2
-        db2 = dL_dz2
-        
-        dL_da1 = dL_dz2 * W2'
-        dL_dz1 = dL_da1 .* d_relu(z1) 
-        
-        dW1 = x_i' * dL_dz1
-        db1 = dL_dz1
-        
-        W2 .-= learning_rate .* dW2
-        b2 .-= learning_rate .* db2
-        W1 .-= learning_rate .* dW1
-        b1 .-= learning_rate .* db1
-    end
-    
-    avg_epoch_loss = total_loss / n_train_samples
-    push!(loss_history, avg_epoch_loss)
-
-    if epoch % 10 == 0 || epoch == 1
-        println("Epoch $epoch/$epochs - Loss (MSE): $(round(avg_epoch_loss, digits=6))")
-    end
-end
-
-function predict(X_new_norm)
-    z1 = X_new_norm * W1 .+ b1
-    a1 = relu(z1)
-    y_pred_norm = a1 * W2 .+ b2
-    y_pred = (y_pred_norm .* y_std) .+ y_mean
-    return y_pred
-end
-
-test_predictions = vec(predict(X_test))
-residuals_dl = y_test_raw .- test_predictions
-
-default(fontfamily="Arial", label="", titlefontsize=10, guidefontsize=9, tickfontsize=8)
-sub_df_test = df[test_idx, :]
-
-p1 = plot_predictions(sub_df_test, y_test_raw, test_predictions, "Deep Learning (Test)")
-p2 = plot_scatter(y_test_raw, test_predictions)
-p3 = plot_residual_histogram(residuals_dl)
-p4 = plot_loss_convergence(epochs, loss_history)
-
-dashboard_dl = plot(
-    p1, p2, p3, p4,
-    layout = (2, 2),
-    size = (1200, 800),
-    margin = 5Plots.mm,
-    plot_title = "Dashboard for Deep Learning with α=$(round(learning_rate, digits=4))",
-    plot_titlefontsize = 16
-)
-
-savefig(dashboard_dl, "plots/deep_learning_plots_epochs_$(Int(round(epochs))).png")
-print("\n Saved Deep Learning dashboard!")
+println("\nSaved dashboards to plots/.")

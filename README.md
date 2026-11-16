@@ -1,50 +1,29 @@
-# Day-Ahead Electricity Price Forecasting (in Julia)
+# German Day-Ahead Power Price Forecasting (Julia)
 
-Quantitative modeling pipeline to forecast Day-Ahead electricity prices using **Julia**. This repository compares a classical regularized linear baseline (Ridge Regression) against a multi-layer Neural Network trained on fundamental market features.
+![Julia](https://img.shields.io/badge/Language-Julia-purple?style=flat&logo=julia) ![Data](https://img.shields.io/badge/Data-ENTSO--E%20DE--LU-blue)
 
-![Julia](https://img.shields.io/badge/Language-Julia-purple?style=flat&logo=julia) ![Data Source](https://img.shields.io/badge/Data-ENTSO--E-blue)
+## Takeaways
 
-------------------------------------------------------------------------
+* Both models beat the naive benchmarks by about 35 % in RMSE. The neural net beats ridge, but only by a small margin.
+* Both have a **positive bias** (they under-predict): 2026-H1 traded above the 2023 to 2025 level. This **non-stationarity** is the main source of error, more than model choice.
+* Neither model gets the price spikes right (see the scatter plots).
 
-## Key Highlights
+![Ridge dashboard](plots/ridge_regression_dashboard.png)
+![Neural network dashboard](plots/neural_network_dashboard.png)
 
-- **Domain & Data:** Automated ingestion of European power market data via the **ENTSO-E Transparency Platform API** (with local dummy data fallback for testing).
-- **Feature Engineering:** Periodic/cyclical transformation of temporal features (e.g., sine/cosine encoding for hour-of-day dynamics) to capture intraday seasonalities.
-- **Model Comparison:** Benchmarking a closed-form multivariate Ridge Regression baseline against a custom Deep Learning approach.
+## How to run
 
-------------------------------------------------------------------------
+```bash
+# 1) Data: either fetch real data (needs a free ENTSO-E API key) …
+jupyter notebook data/data.ipynb
+# … or generate synthetic data with the same columns
+python data/create_dummy_csv.py
 
-## Models & Methodology
+# 2) Julia environment (once)
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
-### 1. Ridge Regression (Linear Baseline)
+# 3) Run
+julia --project=. energy_price_predictions.jl
+```
 
-A classical multivariate linear model solved directly via the pseudoinverse with $L_2$ regularization. This serves as a baseline to demonstrate the non-linear complexities inherent to power market prices:
-
-![Ridge Regression Plots](plots/ridge_regression_plots_lambda_5.png)
-
-### 2. Deep Learning Architecture
-
-A dense neural network architecture designed to capture non-linear market dynamics, following the book "Grokking Deep Learning". Key features:\
-\* **Activation:** ReLU functions for non-linear mappings.\
-\* **Optimization:** Stochastic Gradient Descent (SGD) on normalized feature vectors.\
-\* **Performance:** Significantly outperforms the linear baseline on test sets.\
-
-![Deep Learning Plots](plots/deep_learning_plots_epochs_100.png)
-
-------------------------------------------------------------------------
-
-## How to Run
-
-### 1) Data Retrieval & Preprocessing
-
-Navigate to the `data/` directory:
-
-\* Run `data.ipynb` to fetch historical market data via the ENTSO-E API (*requires API key*).
-
-\* Alternatively, run `create_dummy_csv.py` to generate synthetic market data for offline development.
-
-*Both methods clean, scale, and format temporal features into periodic representations tailored for deep learning inputs.*
-
-### 2) Model Execution & Dashboard
-
-Once the dataset is prepared, run the main Julia script: `julia energy_price_predictions.jl`
+Figures are written to `plots/`. Random seeds are fixed, so runs are reproducible.

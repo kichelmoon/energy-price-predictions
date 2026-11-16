@@ -1,18 +1,14 @@
+# OS / editor
 .DS_Store
-.ipynb_checkpoints/price_predictions-checkpoint.jl
-.ipynb_checkpoints/Untitled-checkpoint.ipynb
-Untitled.ipynb
-.ipynb_checkpoints/create_dummy_csv-checkpoint.py
-.ipynb_checkpoints/data-checkpoint.ipynb
-.ipynb_checkpoints/Untitled1-checkpoint.ipynb
-.ipynb_checkpoints/Untitled2-checkpoint.ipynb
 .Rhistory
+
+# Jupyter
+.ipynb_checkpoints/
+**/.ipynb_checkpoints/
+Untitled*.ipynb
+
+# Data (fetch via data/data.ipynb or generate via data/create_dummy_csv.py)
 data/entsoe_hourly_data_de_lu.csv
-.ipynb_checkpoints/deep_learning_prediction-checkpoint.jl
-.ipynb_checkpoints/README-checkpoint.md
-.ipynb_checkpoints/ridge_regression_prediction-checkpoint.jl
-data/.ipynb_checkpoints/data-checkpoint.ipynb
-data/.ipynb_checkpoints/entsoe_hourly_data_de_lu-checkpoint.csv
-.ipynb_checkpoints/energy_price_predictions-checkpoint.jl
-data/.ipynb_checkpoints/Untitled-checkpoint.ipynb
-data/.ipynb_checkpoints/plots-checkpoint.jl
+
+# Julia: Manifest is machine/version specific; Project.toml pins compat bounds
+Manifest.toml
