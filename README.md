@@ -1,7 +1,5 @@
 # German Day-Ahead Power Price Forecasting
 
-![Julia](https://img.shields.io/badge/Language-Julia-purple?style=flat&logo=julia) ![Data](https://img.shields.io/badge/Data-ENTSO--E%20DE--LU-blue)
-
 ## Takeaways
 
 * Both models beat the naive benchmarks by about 35 % in RMSE. The neural net beats ridge, but only by a small margin.
