@@ -1,4 +1,4 @@
-# German Day-Ahead Power Price Forecasting (Julia)
+# German Day-Ahead Power Price Forecasting
 
 ![Julia](https://img.shields.io/badge/Language-Julia-purple?style=flat&logo=julia) ![Data](https://img.shields.io/badge/Data-ENTSO--E%20DE--LU-blue)
 
